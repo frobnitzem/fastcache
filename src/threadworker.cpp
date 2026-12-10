@@ -270,6 +270,7 @@ void ReceiverLockFreeWorker::run() {
 
     int prod_seen = 0;
     int producers = 0;
+    bool drain = false;  // set when the last producer is gone: flush queued messages
 
     // Shutdown chain:
     // 1. Last expected producer disconnects → shutdown=true → receiver exits
@@ -330,7 +331,7 @@ void ReceiverLockFreeWorker::run() {
                 // Step 1 of shutdown chain: all expected producers have connected
                 // and are now gone.
                 if (producers <= 0 && prod_seen >= cfg.expected_producers) {
-                    shutdown_signal.store(true, std::memory_order_release);
+                    drain = true;
                     break;
                 }
             }
@@ -361,6 +362,28 @@ void ReceiverLockFreeWorker::run() {
             if (shutdown_signal.load(std::memory_order_acquire)) break;
         }
     }
+
+    // Messages the producer sent before disconnecting may still sit in the
+    // PULL socket's queue (up to hwm); forward them before closing.
+    while (drain) {
+        zmq_msg_t msg;
+        zmq_msg_init(&msg);
+        int rc = zmq_msg_recv(&msg, socket, ZMQ_DONTWAIT);
+        if (rc < 0) {
+            zmq_msg_close(&msg);
+            break;  // EAGAIN: empty (or error)
+        }
+        if (cfg.metrics) {
+            send_metrics(metrics_data, rc, metrics_socket);
+        }
+        zmq_msg_t* qmsg = new zmq_msg_t();
+        zmq_msg_init(qmsg);
+        zmq_msg_move(qmsg, &msg);
+        while (!queue.push(qmsg)) {
+            std::this_thread::sleep_for(std::chrono::microseconds(50));
+        }
+    }
+    if (drain) shutdown_signal.store(true, std::memory_order_release);
 
     zmq_close(socket);
     zmq_close(monitor_socket);
