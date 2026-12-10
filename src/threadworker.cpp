@@ -298,9 +298,9 @@ void ReceiverLockFreeWorker::run() {
         }
 
         if (rc == 0) {
-            // Timeout fallback: if producers were seen (or data has flowed) but went
-            // quiet, treat as done.
-            if (timeout > 0 && (prod_seen > 0 || started_work)) {
+            // Timeout fallback: once all expected producers were seen (or data has
+            // flowed) and things go quiet, treat as done.
+            if (timeout > 0 && (prod_seen >= cfg.expected_producers || started_work)) {
                 std::cout << "No messages for " << static_cast<double>(timeout)/1000
                           << " seconds. Exiting." << std::endl;
                 shutdown_signal.store(true, std::memory_order_release);
