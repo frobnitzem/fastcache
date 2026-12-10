@@ -270,6 +270,7 @@ void ReceiverLockFreeWorker::run() {
 
     int prod_seen = 0;
     int producers = 0;
+    bool started_work = false;  // a message was received (monitor events don't fire for inproc)
     bool drain = false;  // set when the last producer is gone: flush queued messages
 
     // Shutdown chain:
@@ -297,8 +298,9 @@ void ReceiverLockFreeWorker::run() {
         }
 
         if (rc == 0) {
-            // Timeout fallback: if producers were seen but went quiet, treat as done.
-            if (timeout > 0 && prod_seen > 0) {
+            // Timeout fallback: if producers were seen (or data has flowed) but went
+            // quiet, treat as done.
+            if (timeout > 0 && (prod_seen > 0 || started_work)) {
                 std::cout << "No messages for " << static_cast<double>(timeout)/1000
                           << " seconds. Exiting." << std::endl;
                 shutdown_signal.store(true, std::memory_order_release);
@@ -350,6 +352,7 @@ void ReceiverLockFreeWorker::run() {
                 shutdown_signal.store(true, std::memory_order_release);
                 break;
             }
+            started_work = true;
             if (cfg.metrics) {
                 send_metrics(metrics_data, rc, metrics_socket);
             }
